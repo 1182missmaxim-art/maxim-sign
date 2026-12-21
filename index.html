@@ -85,7 +85,7 @@
 const API_URL='https://script.google.com/macros/s/AKfycbyvCfgVaJ7R4PZmYk_09bLk0tyrJCNxiCfPA-KYHCQlKY3Q7YPiwIiJjoVnRiXFJxsX/exec';
 const $=id=>document.getElementById(id);
 const token=(location.hash||'').replace(/^#/,'').trim();
-const state={bytes:null,doc:null,title:'',version:'',fileName:'',sha256:'',email:'',registeredName:'',phoneEntered:'',need:{phone:false,email:false},seen:new Set(),strokes:[],drawing:false,busy:false,result:null,auth:null,session:null,done:false};
+const state={original:null,anchors:{},bytes:null,doc:null,title:'',version:'',fileName:'',sha256:'',email:'',registeredName:'',phoneEntered:'',need:{phone:false,email:false},seen:new Set(),strokes:[],drawing:false,busy:false,result:null,auth:null,session:null,done:false};
 const workerUrl=window.INLINE_PDF_WORKER?URL.createObjectURL(new Blob([window.INLINE_PDF_WORKER],{type:'text/javascript'})):new URL('assets/pdf.worker.min.js',location.href).href;
 pdfjsLib.GlobalWorkerOptions.workerSrc=workerUrl;
 const status=(message,error=false)=>{$('status').textContent=message;$('status').classList.toggle('error',error);};
@@ -160,18 +160,86 @@ $('verify-code').onclick=async()=>{
 };
 $('email-code').addEventListener('keydown',e=>{if(e.key==='Enter')$('verify-code').click();});
 
+// ── 계약서의 빈칸 위치를 글자 좌표로 찾아 이름·날짜·서명을 그 자리에 넣는다 ──
+// 찾지 못하면 아무것도 넣지 않고, 맨 뒤 서명 확인 페이지만 붙는다.
+const STAMP_FONT='"HCR Batang","Batang","AppleMyungjo","Noto Serif KR","Nanum Myeongjo",serif';
+async function pageItems(doc,n){
+ const page=await doc.getPage(n),tc=await page.getTextContent();
+ return tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str.trim(),x:i.transform[4],y:i.transform[5],w:i.width,h:i.height||10}));
+}
+async function findAnchors(doc){
+ const found={};
+ try{
+  // ① 첫 쪽: "…와 ______는(이하 ‘을’…" 처럼 을의 이름이 들어갈 빈칸
+  const first=await pageItems(doc,1);
+  const after=first.find(i=>/^[는은]\s*\(\s*이하/.test(i.s));
+  if(after){
+   const before=first.filter(i=>Math.abs(i.y-after.y)<2&&i.x+i.w<=after.x+0.5).sort((p,q)=>(q.x+q.w)-(p.x+p.w))[0];
+   const x0=before?before.x+before.w:after.x-60;
+   if(after.x-x0>=20)found.name={page:1,x0,x1:after.x,y:after.y,size:after.h};
+  }
+  // ② 뒤에서부터: ‘을’ 서명란의 "본명:" 과 날짜 "년 월 일"
+  for(let n=doc.numPages;n>=Math.max(1,doc.numPages-2)&&!found.sign;n--){
+   const items=n===1?first:await pageItems(doc,n);
+   const real=items.filter(i=>/^본\s*명\s*[:：]?$/.test(i.s)).sort((p,q)=>q.x-p.x)[0];
+   if(!real)continue;
+   const page=await doc.getPage(n),width=page.view[2]-page.view[0];
+   const seal=items.filter(i=>/^\(\s*인\s*\)$/.test(i.s)&&i.x>real.x&&i.y<=real.y+2&&real.y-i.y<60).sort((p,q)=>(real.y-p.y)-(real.y-q.y))[0];
+   const x=real.x+real.w+4,w=Math.max(60,Math.min(150,width-40-x)),h=w*0.3;
+   const mid=seal?(real.y+real.h/2+seal.y+seal.h/2)/2:real.y+real.h/2;
+   found.sign={page:n,x,y:mid-h/2,w,h};
+   const y=items.find(i=>i.s==='년'),m=y&&items.find(i=>i.s==='월'&&Math.abs(i.y-y.y)<2&&i.x>y.x),d=m&&items.find(i=>i.s==='일'&&Math.abs(i.y-y.y)<2&&i.x>m.x);
+   if(d)found.date={page:n,y:y.y,size:y.h,year:y.x,month:m.x,day:d.x,roomYear:60,roomMonth:m.x-(y.x+y.w),roomDay:d.x-(m.x+m.w)};
+  }
+ }catch(_){}
+ return found;
+}
+function textImage(text,sizePt){
+ const k=4,px=sizePt*k,c=document.createElement('canvas'),ctx=c.getContext('2d');
+ ctx.font=px+'px '+STAMP_FONT;const w=Math.ceil(ctx.measureText(text).width)+8;
+ c.width=w;c.height=Math.ceil(px*1.4);
+ const g=c.getContext('2d');g.font=px+'px '+STAMP_FONT;g.fillStyle='#000';g.textBaseline='alphabetic';g.fillText(text,4,Math.round(px*1.1));
+ return{canvas:c,w:w/k,h:c.height/k,drop:(c.height-Math.round(px*1.1))/k};
+}
+// 글자를 (가운데 정렬 또는 오른쪽 정렬로) 주어진 폭 안에 넣는다. 넘치면 줄여서 넣는다.
+async function drawText(pdf,page,text,sizePt,baseline,opt){
+ let img=textImage(text,sizePt),scale=1;
+ if(opt.room&&img.w>opt.room)scale=opt.room/img.w;
+ const w=img.w*scale,h=img.h*scale,png=await pdf.embedPng(img.canvas.toDataURL('image/png'));
+ const x=opt.center!=null?opt.center-w/2:opt.right-w;
+ page.drawImage(png,{x,y:baseline-img.drop*scale,width:w,height:h});
+}
+async function stampName(bytes,anchor,name){
+ const pdf=await PDFLib.PDFDocument.load(bytes.slice()),page=pdf.getPage(anchor.page-1);
+ await drawText(pdf,page,name,anchor.size,anchor.y,{center:(anchor.x0+anchor.x1)/2,room:anchor.x1-anchor.x0-4});
+ return await pdf.save();
+}
+function seoulDate(now){
+ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(now);
+ const get=t=>p.find(x=>x.type===t).value;return{year:get('year'),month:String(+get('month')),day:String(+get('day'))};
+}
+
 async function openDocument(){
  status('계약서를 불러오는 중…');
  const d=await api('document',{session:state.session});
  let task;
  try{
-  state.bytes=Uint8Array.from(atob(d.pdf),c=>c.charCodeAt(0));
+  state.original=Uint8Array.from(atob(d.pdf),c=>c.charCodeAt(0));state.bytes=state.original;state.anchors={};
   state.title=d.title;state.version=d.version;state.fileName=d.fileName;state.sha256=d.sha256;state.email=d.email;state.registeredName=d.name;
   if(!state.auth)state.auth=d.verification||{email:d.email,method:'email_code'};
   // 원본 바이트는 그대로 두고, PDF.js에는 복사본을 넘긴다.
   await PDFLib.PDFDocument.load(state.bytes.slice());
   task=pdfjsLib.getDocument({data:state.bytes.slice(),isEvalSupported:false,enableXfa:false});
   state.doc=await task.promise;
+  state.anchors=await findAnchors(state.doc);
+  if(state.anchors.name&&state.registeredName){
+   // 담당자가 적은 이름을 첫 쪽 빈칸에 넣고, 그 본으로 다시 연다. 모델은 이름이 들어간 계약서를 보고 서명한다.
+   try{
+    const stamped=await stampName(state.original,state.anchors.name,state.registeredName);
+    const next=pdfjsLib.getDocument({data:stamped.slice(),isEvalSupported:false,enableXfa:false}),nextDoc=await next.promise;
+    await state.doc.destroy();state.doc=nextDoc;state.bytes=stamped;
+   }catch(_){state.anchors.name=null;state.bytes=state.original;}
+  }
  }catch(e){
   if(task)try{await task.destroy();}catch(_){}
   state.doc=null;
@@ -192,8 +260,8 @@ function paintSignature(){
  c.width=Math.round(rect.width*ratio);c.height=Math.round(rect.height*ratio);
  const ctx=c.getContext('2d');ctx.scale(c.width,c.height);drawStrokes(ctx,state.strokes);
 }
-function drawStrokes(ctx,strokes){
- ctx.strokeStyle='#202124';ctx.lineWidth=.004;ctx.lineCap='round';ctx.lineJoin='round';
+function drawStrokes(ctx,strokes,width=.004){
+ ctx.strokeStyle='#202124';ctx.lineWidth=width;ctx.lineCap='round';ctx.lineJoin='round';
  for(const stroke of strokes){if(stroke.length<2)continue;ctx.beginPath();ctx.moveTo(stroke[0][0],stroke[0][1]);for(const point of stroke.slice(1))ctx.lineTo(point[0],point[1]);ctx.stroke();}
 }
 const signature=$('signature');
@@ -317,9 +385,27 @@ $('finish').onclick=async()=>{
  '본인은 첨부된 계약 문서의 내용을 확인하고, 해당 내용으로',
  '계약하는 데 동의하여 직접 전자서명하였습니다.','',
  state.auth&&state.auth.phoneMatched?'확인 방식  휴대폰 번호 대조 및 이메일 인증번호 확인 (이름은 직접 입력)':'확인 방식  이메일 인증번호 확인 (이름은 직접 입력)',
- '아래 서명은 원본 계약서 '+state.doc.numPages+'페이지 전체에 대한 확인입니다.'
+ '아래 서명은 원본 계약서 '+state.doc.numPages+'페이지 전체에 대한 확인입니다.',
+ state.anchors.sign?'같은 서명을 계약서 '+state.anchors.sign.page+'쪽 ‘을’ 서명란에도 넣었습니다.':''
  ],c);
  const doc=await PDFLib.PDFDocument.load(state.bytes.slice());
+ const placed={nameOnFirstPage:!!state.anchors.name,signatureOnPage:0,dateOnPage:0};
+ try{
+  if(state.anchors.sign){
+   // 계약서 서명란은 작게 들어가므로 획을 굵게 다시 그려 넣는다.
+   const bold=document.createElement('canvas');bold.width=1200;bold.height=360;
+   const bctx=bold.getContext('2d');bctx.scale(bold.width,bold.height);drawStrokes(bctx,state.strokes,.011);
+   const s=state.anchors.sign,sigPng=await doc.embedPng(bold.toDataURL('image/png'));
+   doc.getPage(s.page-1).drawImage(sigPng,{x:s.x,y:s.y,width:s.w,height:s.h});placed.signatureOnPage=s.page;
+  }
+  if(state.anchors.date){
+   const t=state.anchors.date,page=doc.getPage(t.page-1),day=seoulDate(now);
+   await drawText(doc,page,day.year,t.size,t.y,{right:t.year-2,room:t.roomYear});
+   await drawText(doc,page,day.month,t.size,t.y,{right:t.month-2,room:t.roomMonth-3});
+   await drawText(doc,page,day.day,t.size,t.y,{right:t.day-2,room:t.roomDay-3});placed.dateOnPage=t.page;
+  }
+ }catch(_){}
+ record.placement=placed;
  await appendCanvas(doc,appendix);
  doc.setTitle(state.title+' / 서명 확인');doc.setSubject('브라우저 작성 서명 페이지 포함');
  const pdf=await doc.save(),png=new Uint8Array(await(await fetch(c.toDataURL('image/png'))).arrayBuffer());
@@ -338,7 +424,7 @@ $('download-record').onclick=()=>{if(state.result)download(state.result.json,res
 $('download-bundle').onclick=async()=>{
  if(!state.result||state.busy)return;state.busy=true;$('download-bundle').disabled=true;status('보관용 ZIP을 만드는 중…');
  try{
- const files={'contract.pdf':state.bytes,'signed.pdf':state.result.pdf,'signature.png':state.result.png,'record.json':fflate.strToU8(state.result.json),'receipt.json':fflate.strToU8(JSON.stringify(state.result.receipt,null,2))};
+ const files={'contract.pdf':state.bytes,...(state.original&&state.original!==state.bytes?{'original.pdf':state.original}:{}),'signed.pdf':state.result.pdf,'signature.png':state.result.png,'record.json':fflate.strToU8(state.result.json),'receipt.json':fflate.strToU8(JSON.stringify(state.result.receipt,null,2))};
  const zipped=await new Promise((resolve,reject)=>fflate.zip(files,{level:0},(e,data)=>e?reject(e):resolve(data)));
  download(zipped,resultName()+'.zip','application/zip');status('ZIP 다운로드를 시작했습니다.');
  }catch(e){status(e.message,true);}finally{state.busy=false;$('download-bundle').disabled=false;}
