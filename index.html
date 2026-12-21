@@ -6,6 +6,7 @@
 .hidden{display:none!important}.code-row{display:flex;gap:10px;margin-top:14px}.code-row input{flex:1;min-width:0;padding:11px 12px;border:1px solid #cfd2db;border-radius:7px;font-size:18px;letter-spacing:4px;text-align:center}.code-row input::placeholder{letter-spacing:0;font-size:14px}.field input[readonly]{background:#f4f5f8;color:#6d717c}#gate .preview-meta{margin:16px 0}#gate .info-pair b{text-align:right;overflow-wrap:anywhere}@media(max-width:800px){.steps{margin:18px 0}.download-row .btn{flex:1 1 100%}.signature{height:200px}.toolbar .btn{padding:10px 20px}}
 .top-tag{white-space:nowrap}@media(max-width:800px){header span{display:none}}
 .toolbar{position:sticky;top:0;z-index:5;justify-content:space-between}.pdf-page{position:relative;width:100%;background:#fff;box-shadow:0 3px 12px #0002;margin-bottom:12px}.pdf-page:last-child{margin-bottom:0}.pdf-page canvas{box-shadow:none}.pdf-page .num{position:absolute;right:8px;bottom:6px;font-size:12px;color:#6d717c;background:#ffffffd9;padding:1px 7px;border-radius:4px}
+.sign-guide{font-size:16px;font-weight:800;color:var(--red);margin:10px 0 2px}
 </style></head>
 <body><header><div class="logo">MAXIM</div><span>MODEL RELATIONS</span><b class="top-tag">전자서명</b></header>
 <main><span class="eyebrow">MISS MAXIM / AGREEMENT</span><h1>계약 내용을 확인하고<br>직접 서명해 주세요.</h1><p class="sub">본인 확인을 한 뒤 계약서를 읽고 서명합니다. 5분 정도 걸립니다.</p>
@@ -25,9 +26,9 @@
 <div class="card"><span class="section-label">REVIEW</span><h2 id="review-title">계약서 확인</h2><p class="small sub" id="review-detail"></p>
 <div class="toolbar" id="read-bar"><b id="page-label">열람 0 / 0쪽</b><button class="btn hidden" id="jump-unseen">안 본 쪽으로 이동</button></div><div class="pdf-view" id="pdf-pages"></div><p class="helper" id="review-progress"></p>
 <button class="btn" id="original-download">계약서 PDF 내려받기</button></div>
-<div class="card"><span class="section-label">SIGNER</span><h2>서명자 정보</h2><div class="field"><label for="signer-name">이름</label><input id="signer-name" autocomplete="name" maxlength="50" placeholder="계약서의 본인 이름을 직접 입력"></div><div class="field"><label for="signer-email">이메일 (인증 완료)</label><input id="signer-email" type="email" readonly></div>
+<div class="card"><span class="section-label">SIGNER</span><h2>서명자 정보</h2><div class="field"><label for="signer-name">이름</label><input id="signer-name" autocomplete="name" maxlength="50" placeholder="본명 (계약서에 적힌 이름)"></div><div class="field"><label for="signer-email">이메일 (인증 완료)</label><input id="signer-email" type="email" readonly></div>
 <hr class="divider"><h2>내용 확인 및 동의</h2><label class="check"><input id="agree-content" type="checkbox"><span>계약서 전체 내용을 확인했고, 해당 내용으로 계약하는 데 동의합니다.</span></label><label class="check"><input id="agree-sign" type="checkbox"><span>본인이 직접 전자서명하며, 이 서명을 첨부한 PDF와 작성 기록을 생성해 MAXIM에 제출하는 데 동의합니다.</span></label>
-<hr class="divider"><div class="row" style="justify-content:space-between"><h2 style="margin:0">직접 서명</h2><button class="btn" id="clear-sign">지우기</button></div><p class="helper">손가락 또는 마우스로 서명해 주세요.</p><canvas id="signature" class="signature" aria-label="직접 서명하는 영역"></canvas><p id="sign-help" class="helper">계약서를 끝까지 내려 보고 이름 입력, 동의, 서명을 마치면 제출할 수 있습니다. 제출한 뒤에는 다시 서명할 수 없습니다.</p><button class="btn hidden" id="jump-unseen2">안 본 쪽으로 이동</button><button class="btn primary full" style="margin-top:18px" id="finish" disabled>서명 제출하기</button></div></section>
+<hr class="divider"><div class="row" style="justify-content:space-between"><h2 style="margin:0">직접 서명</h2><button class="btn" id="clear-sign">지우기</button></div><p class="sign-guide">본인 이름(본명)을 정자로 또박또박 적어 주세요.</p><p class="helper">활동명·예명이나 사인(흘림체)이 아니라, 계약서에 적힌 본명 그대로 써 주세요.</p><canvas id="signature" class="signature" aria-label="본명을 정자로 적는 서명 영역"></canvas><p id="sign-help" class="helper">계약서를 끝까지 내려 보고 이름 입력, 동의, 서명을 마치면 제출할 수 있습니다. 제출한 뒤에는 다시 서명할 수 없습니다.</p><button class="btn hidden" id="jump-unseen2">안 본 쪽으로 이동</button><button class="btn primary full" style="margin-top:18px" id="finish" disabled>서명 제출하기</button></div></section>
 <section class="card hidden" id="result"><div class="result-icon">✓</div><span class="section-label">COMPLETE</span><div class="result-title">서명이 접수됐어요.</div><p class="sub">서명본 PDF는 인증한 메일로도 보내 드렸습니다. 이 화면에서 바로 저장할 수도 있습니다.</p><div class="preview-meta" id="result-meta"></div><div class="download-row"><button class="btn primary" id="download-signed">서명 PDF 저장</button><button class="btn" id="download-bundle">전체 파일 ZIP 저장</button><button class="btn" id="download-record">작성 기록 저장</button></div><p class="helper">회사 측 최종본은 담당자가 별도로 전달합니다. 기기·서버 시각은 공인 타임스탬프가 아닙니다. 이제 이 창을 닫으셔도 됩니다.</p></section>
 <div id="status" class="status" role="status" aria-live="polite"></div>
 </div><aside>
@@ -218,7 +219,7 @@ function validate(){
  if(state.doc&&!state.done){
   const missing=[];
   if(!allSeen)missing.push('계약서 전체 보기(안 본 쪽 '+(state.doc.numPages-state.seen.size)+'개)');if(!name)missing.push('이름 입력');
-  if(!$('agree-content').checked||!$('agree-sign').checked)missing.push('동의 체크');if(!validSignature())missing.push('서명');
+  if(!$('agree-content').checked||!$('agree-sign').checked)missing.push('동의 체크');if(!validSignature())missing.push('본명 정자 서명');
   $('sign-help').textContent=missing.length?'남은 항목: '+missing.join(', ')+'. 제출한 뒤에는 다시 서명할 수 없습니다.':'모두 확인됐습니다. 제출한 뒤에는 다시 서명할 수 없습니다.';
  }
  return allowed;
